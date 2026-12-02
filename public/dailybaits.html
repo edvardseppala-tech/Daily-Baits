@@ -376,10 +376,10 @@ button{font-family:inherit;color:inherit}
       <div class="bar"><div class="good"></div><div class="sweet"></div><div class="needle" id="mNeedle"></div></div>
     </div>
     <div class="reel" id="reel">
-      <div class="mLabel"><span id="rPull">Steady pull</span><b>Line tension</b></div>
-      <div class="bar"><div class="zone" id="rZone"></div><div class="snap"></div><div class="needle" id="rNeedle"></div></div>
+      <div class="mLabel"><span id="rPull">Steady pull</span><b>Reel zone</b></div>
+      <div class="bar"><div class="zone" id="rZone"></div><div class="needle" id="rNeedle"></div></div>
       <div class="prog"><i id="rProg"></i></div>
-      <div class="reelHint">Hold to reel · release to give line</div>
+      <div class="reelHint">Hold to move the zone right · release to let it drift back</div>
     </div>
     <div class="loading" id="loading">Reading the water…</div>
   </div>
@@ -1682,25 +1682,37 @@ function landed() {
 }
 function startReel() {
   const f = G.hooked, diff = clamp(f.tier / 4 * .65 + f.ratio * .35, 0, 1);
-  G.reel = { f, diff, tension: .25, prog: .3, hold: false, surge: 0, nextSurge: .6, ph: Math.random() * 6, zw: .36 - diff * .2 };
+  // The fish (needle) swims on its own; the player steers the green reel zone onto it.
+  G.reel = { f, diff, tension: .4, prog: .3, hold: false, zp: .33, zv: 0, fish: .5, aim: .5, retarget: .4, ph: Math.random() * 6, zw: .34 - diff * .12 };
   G.state = 'reel'; G.st = 0;
   $('#banner').classList.remove('on'); $('#reel').classList.add('on');
   $('#rPull').textContent = diff < .2 ? 'Light pull' : diff < .45 ? 'Steady pull' : diff < .7 ? 'Strong pull' : 'Monster on!';
-  $('#castBtn').textContent = 'Hold'; setHint('Keep the needle in the green zone');
+  $('#castBtn').textContent = 'Hold'; setHint('Keep the fish inside the green zone');
   haptic([20, 30, 20]);
 }
 function tickReel(dt) {
-  const R = G.reel, zc = .5 + .22 * Math.sin(G.st * (.6 + R.diff * 1.4) + R.ph), lo = zc - R.zw / 2, hi = zc + R.zw / 2;
-  R.nextSurge -= dt;
-  if (R.nextSurge <= 0) { R.surge = (.3 + R.diff * 1.1) * (.5 + Math.random()); R.nextSurge = .5 + Math.random() * (1.4 - R.diff * .7); haptic(6); }
-  R.surge *= Math.pow(.25, dt);
-  R.tension = Math.max(0, R.tension + (R.hold ? 1.05 : -.85) * dt + R.surge * dt * 1.6);
-  if (R.tension >= 1) return endReel('snap');
-  if (R.tension >= lo && R.tension <= hi) R.prog += dt * (.24 - R.diff * .1); else if (R.tension < lo) R.prog -= dt * .13; else R.prog += dt * .03;
+  const R = G.reel;
+  // Zone: hold to push right, release to drift left, with a little momentum.
+  R.zv += (R.hold ? 2.4 : -2.0) * dt; R.zv *= Math.pow(.25, dt);
+  R.zp += R.zv * dt;
+  if (R.zp < 0) { R.zp = 0; R.zv = Math.max(0, R.zv) * -.2; }
+  if (R.zp > 1 - R.zw) { R.zp = 1 - R.zw; R.zv = Math.min(0, R.zv) * -.2; }
+  // Fish: darts to new spots; bigger fish dart further and more often.
+  R.retarget -= dt;
+  if (R.retarget <= 0) {
+    const reach = .18 + R.diff * .4;
+    R.aim = clamp(R.fish + (Math.random() * 2 - 1) * reach, .04, .96);
+    R.retarget = .6 + Math.random() * (1.5 - R.diff * .7); haptic(6);
+  }
+  R.fish += (R.aim - R.fish) * Math.min(1, dt * (1.1 + R.diff * 1.6));
+  const fx = clamp(R.fish + Math.sin(G.st * 5 + R.ph) * .012 * (1 + R.diff), 0, 1);
+  const inside = fx >= R.zp && fx <= R.zp + R.zw;
+  R.tension += ((inside ? .35 : .85) - R.tension) * Math.min(1, dt * 4);
+  R.prog += inside ? dt * (.21 - R.diff * .07) : -dt * (.09 + R.diff * .04);
   if (R.prog >= 1) return endReel('land');
   if (R.prog <= 0) return endReel('escape');
-  $('#rZone').style.left = (lo * 100) + '%'; $('#rZone').style.width = (R.zw * 100) + '%';
-  $('#rNeedle').style.left = (clamp(R.tension, 0, 1) * 100) + '%'; $('#rProg').style.width = (R.prog * 100) + '%';
+  $('#rZone').style.left = (R.zp * 100) + '%'; $('#rZone').style.width = (R.zw * 100) + '%';
+  $('#rNeedle').style.left = (fx * 100) + '%'; $('#rProg').style.width = (clamp(R.prog, 0, 1) * 100) + '%';
 }
 function endReel(how) {
   $('#reel').classList.remove('on');
@@ -1872,7 +1884,7 @@ function showHow() {
       <li><b>Pick a lure.</b> Popper works shallow, Spinner in mid water and Jig deep. Each species has a favourite.</li>
       <li><b>Cast.</b> Tap the water, press Cast and stop the needle in the middle. Wind and current push the cast.</li>
       <li><b>Strike.</b> When the bobber goes under, tap. Rare fish give you less time.</li>
-      <li><b>Reel.</b> Hold to reel and let go to give line. Keep the needle in the green zone. Too much tension and the line snaps; too little and the fish gets away.</li>
+      <li><b>Reel.</b> The fish moves on its own. Hold to slide the green zone right and let go to let it drift back. Keep the fish inside the zone to reel it in; if it stays outside too long, it gets away.</li>
     </ol>
     <p class="note">10 casts a day, and everyone fishes the same water. Points scale with size and rarity, from Common ×1 up to Legendary ×9.</p></div>`);
 }
